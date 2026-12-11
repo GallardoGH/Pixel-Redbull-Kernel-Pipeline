@@ -168,11 +168,17 @@ jobs:
             grep -ci FAILED /tmp/rtl.log | xargs -I{} echo "rtl FAILED hunks: {}"
             [ -d drivers/net/wireless/realtek/rtl8812au ] || { echo "::error::rtl8812au dir missing after patch"; exit 1; }
             # el propio patch anade el hook al Kconfig/Makefile de realtek
-            # (obj-$(CONFIG_88XXAU) += rtl8812au/); falta activar el simbolo
-            grep -q "88XXAU" drivers/net/wireless/realtek/Kconfig || { echo "::error::Kconfig hook ausente"; exit 1; }
-            # anadir CONFIG_88XXAU=m a los defconfigs redbull que use el build
+            # (source .../rtl8812au/Kconfig + obj-$(CONFIG_88XXAU) += rtl8812au/)
+            grep -q "rtl8812au/Kconfig" drivers/net/wireless/realtek/Kconfig || { echo "::error::Kconfig hook ausente"; exit 1; }
+            grep -q "88XXAU" drivers/net/wireless/realtek/Makefile || { echo "::error::Makefile hook ausente"; exit 1; }
+            # anadir CONFIG_88XXAU=m (y su dependencia de vendor) a los defconfigs redbull
             for dc in $(find arch/arm64/configs -name "*redbull*defconfig*" 2>/dev/null); do
-              grep -q "CONFIG_88XXAU" "$dc" || echo "CONFIG_88XXAU=m" >> "$dc"
+              grep -q "CONFIG_88XXAU" "$dc" || {
+                echo "CONFIG_WLAN=y" >> "$dc"
+                echo "CONFIG_WLAN_VENDOR_REALTEK=y" >> "$dc"
+                echo "CONFIG_USB=y" >> "$dc"
+                echo "CONFIG_88XXAU=m" >> "$dc"
+              }
               echo "88XXAU=m en $dc"
             done
           fi
