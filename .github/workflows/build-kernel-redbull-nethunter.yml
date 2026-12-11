@@ -185,7 +185,8 @@ jobs:
 
           echo "== sanity: symbols requeridos por el parche de inyeccion =="
           grep -c "IEEE80211_TX_CTL_INJECTED" include/net/mac80211.h
-          grep -c "MONITOR_FLAG_COOK_FRAMES" include/uapi/linux/nl80211.h
+          # MONITOR_FLAG_* son alias internos de mac80211 (ieee80211_i.h), no del uapi
+          grep -c "MONITOR_FLAG_COOK_FRAMES" net/mac80211/ieee80211_i.h || { echo "::error::MONITOR_FLAG_COOK_FRAMES no definido"; exit 1; }
           # nota: qcacld A14 ya trae FEATURE_MONITOR_MODE_SUPPORT=y en
           # configs/default_defconfig (verificado 11-12); el gate real es el
           # firmware (icnss probe con con_mode=3) -> ver README del fork
