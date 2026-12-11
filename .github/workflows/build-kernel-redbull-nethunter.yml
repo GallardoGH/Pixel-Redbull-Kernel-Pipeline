@@ -177,15 +177,15 @@ jobs:
             # NO tocar los defconfig (rompe check_defconfig/savedefconfig del build).
             # Inyectar el simbolo via POST_DEFCONFIG_CMDS, mismo patron que el paso
             # KSU del upstream: scripts/config sobre OUT/.config + olddefconfig.
-            cat >> build.config.redbull.vintf <<'EOF'
+          cat >> build.config.redbull.vintf <<'EOF'
 
-function nh_config_enable() {
-  ${KERNEL_DIR}/scripts/config --file ${OUT_DIR}/.config -e WLAN -e WLAN_VENDOR_REALTEK -e USB -m 88XXAU
-  (cd ${OUT_DIR} && make O=${OUT_DIR} CLANG_TRIPLE=${CLANG_TRIPLE} CROSS_COMPILE=${CROSS_COMPILE} "${TOOL_ARGS[@]}" ${MAKE_ARGS} olddefconfig)
-  grep -E "^CONFIG_88XXAU" ${OUT_DIR}/.config || echo "WARN: 88XXAU no quedo activo"
-}
-POST_DEFCONFIG_CMDS="${POST_DEFCONFIG_CMDS} && nh_config_enable"
-EOF
+          function nh_config_enable() {
+            ${KERNEL_DIR}/scripts/config --file ${OUT_DIR}/.config -e WLAN -e WLAN_VENDOR_REALTEK -e USB -m 88XXAU
+            (cd ${OUT_DIR} && make O=${OUT_DIR} CLANG_TRIPLE=${CLANG_TRIPLE} CROSS_COMPILE=${CROSS_COMPILE} "${TOOL_ARGS[@]}" ${MAKE_ARGS} olddefconfig)
+            grep -E "^CONFIG_88XXAU" ${OUT_DIR}/.config || echo "WARN: 88XXAU no quedo activo"
+          }
+          POST_DEFCONFIG_CMDS="${POST_DEFCONFIG_CMDS} && nh_config_enable"
+          EOF
           fi
 
           echo "== sanity: symbols requeridos por el parche de inyeccion =="
