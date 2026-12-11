@@ -1,5 +1,9 @@
 # Pixel Redbull Kernel Pipeline
 
+> **⚠️ Fork experimental (GallardoGH/ZERO)** — ver [README-FORK.md](README-FORK.md) y el workflow
+> `build-kernel-redbull-nethunter.yml` (parches Kali NetHunter sobre A14). Créditos del proyecto
+> original a [nghminh163](https://github.com/nghminh163); el contenido original sigue abajo intacto.
+
 Pipeline build kernel cho Google Pixel 5 (**redfin**) / Pixel 4a 5G (**bramble**) — dòng
 kernel `android-msm-redbull-4.19` — bằng GitHub Actions.
 

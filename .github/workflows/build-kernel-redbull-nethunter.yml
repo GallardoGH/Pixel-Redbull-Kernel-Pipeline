@@ -1,0 +1,249 @@
+name: Kernel build for redbull device (NetHunter patches)
+
+# FORK EXPERIMENT (GallardoGH) — same Phase-1 flow as the upstream
+# build-kernel-redbull.yml (credits: nghminh163), plus a patch step that
+# applies OffSec/tomxi NetHunter WiFi-injection patches (and optionally the
+# RTL88XXAU wireless driver) on top of android-msm-redbull-4.19-android14
+# before the GKI build.
+#
+# NetHunter patches source: https://github.com/tomxi1997/nethunter_docker_kernel_redbull
+# (add-wifi-injection-4.14.patch, add-rtl88xxau-5.6.4.2-drivers.patch)
+#
+# Output: boot.img / vendor_boot.img / dtbo.img as fastboot.zip artifact.
+# Test with `fastboot boot boot.img` (no flash) — see README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        type: choice
+        description: 'Device'
+        required: true
+        default: 'redfin'
+        options:
+          - redfin
+          - bramble
+      android_version:
+        type: choice
+        description: 'Manifest branch (must have matching ramdisk in repo)'
+        required: true
+        default: 'android-msm-redbull-4.19-android14'
+        options:
+          - android-msm-redbull-4.19-android12
+          - android-msm-redbull-4.19-android13-qpr3
+          - android-msm-redbull-4.19-android14
+      nethunter_patches:
+        type: choice
+        description: 'NetHunter patch set'
+        required: true
+        default: 'injection+rtl'
+        options:
+          - injection        # mac80211/cfg80211 injection only
+          - injection+rtl    # + RTL88XXAU (RTL8812AU/8821AU) USB driver
+      ksu:
+        type: choice
+        description: 'KernelSU-Next: none = plain kernel for Magisk root'
+        required: true
+        default: 'none'
+        options:
+          - 'none'
+          - 'v3'
+          - 'legacy'
+          - 'legacy-kprobes'
+          - 'v1'
+      ksu_ref:
+        type: string
+        description: 'KernelSU-Next tag/commit (only if ksu != none)'
+        required: false
+        default: 'v3.4.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Display build
+        run: |
+          echo "Device: ${{ github.event.inputs.device }}"
+          echo "Android/branch: ${{ github.event.inputs.android_version }}"
+          echo "NetHunter patches: ${{ github.event.inputs.nethunter_patches }}"
+
+      - name: Maximize build space
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 8192
+          temp-reserve-mb: 2048
+          swap-size-mb: 8192
+          remove-dotnet: 'true'
+          remove-android: 'true'
+          remove-haskell: 'true'
+          remove-codeql: 'true'
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set environment
+        run: |
+          CONFIG=${{ github.event.inputs.device }}
+          ANDROID_BRANCH=${{ github.event.inputs.android_version }}
+          echo "CONFIG=$CONFIG" >> $GITHUB_ENV
+          echo "ANDROID_BRANCH=$ANDROID_BRANCH" >> $GITHUB_ENV
+          echo "RAMDISK_PATH=$GITHUB_WORKSPACE/ramdisk/$CONFIG/$ANDROID_BRANCH" >> $GITHUB_ENV
+
+      - name: Install Repo
+        run: |
+          mkdir -p ./git-repo
+          curl https://storage.googleapis.com/git-repo-downloads/repo > ./git-repo/repo
+          chmod a+rx ./git-repo/repo
+          echo "REPO=$GITHUB_WORKSPACE/./git-repo/repo" >> $GITHUB_ENV
+
+      - name: Install deps
+        run: |
+          sudo apt update
+          sudo apt install -y build-essential flex bison libssl-dev libelf-dev \
+            libncurses5-dev gcc-aarch64-linux-gnu make dwarves zip curl
+
+      - name: Git identity
+        run: |
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.com"
+          git config --global color.ui false
+
+      - name: Locate ramdisk (fail if missing)
+        run: |
+          echo "Looking for ramdisk in: $RAMDISK_PATH"
+          if [ ! -f "$RAMDISK_PATH/ramdisk" ] || [ ! -f "$RAMDISK_PATH/vendor_ramdisk" ]; then
+            echo "::error::Missing ramdisk/vendor_ramdisk at $RAMDISK_PATH"
+            exit 1
+          fi
+          echo "OK"; ls -l "$RAMDISK_PATH"
+
+      - name: Initialize & Sync Kernel Source
+        run: |
+          set -e
+          mkdir -p "$CONFIG"
+          cp -fv "$RAMDISK_PATH/ramdisk" "$CONFIG/"
+          cp -fv "$RAMDISK_PATH/vendor_ramdisk" "$CONFIG/"
+          cd "$CONFIG"
+          echo "repo init -b $ANDROID_BRANCH"
+          $REPO init --depth=1 -u https://android.googlesource.com/kernel/manifest -b $ANDROID_BRANCH
+          $REPO --version
+          $REPO --trace sync -c -j$(nproc --all) --no-tags --fail-fast
+          cp -fv ramdisk prebuilts/boot-artifacts/ramdisks/ramdisk-aosp_arm64.img
+          cp -fv vendor_ramdisk prebuilts/boot-artifacts/ramdisks/vendor_ramdisk-barbet.img
+          cp -fv vendor_ramdisk prebuilts/boot-artifacts/ramdisks/vendor_ramdisk-redfin.img
+          cp -fv vendor_ramdisk prebuilts/boot-artifacts/ramdisks/vendor_ramdisk-bramble.img
+
+      - name: Fix build config (drop check_defconfig)
+        run: |
+          cd "$CONFIG/private/msm-google/"
+          sed -i 's/check_defconfig//' ./build.config.common || true
+          sed -i 's/check_defconfig//' ./build.config.redbull || true
+          sed -i 's/check_defconfig && //' ./build.config.redbull.no-cfi || true
+
+      - name: Apply NetHunter patches
+        run: |
+          set -e
+          cd "$CONFIG/private/msm-google"
+          NH="$GITHUB_WORKSPACE/nethunter-patches"
+
+          echo "== injection patch (mac80211/cfg80211) =="
+          patch -p1 --no-backup-if-mismatch --fuzz=3 < "$NH/add-wifi-injection-4.14.patch" > /tmp/inj.log 2>&1 || true
+          cat /tmp/inj.log
+          # fail-closed: los 3 ficheros del host stack son imprescindibles;
+          # los hunks de drivers USB (zd1211rw/rtl8187) pueden no existir en
+          # este arbol y se toleran
+          for f in "net/mac80211/cfg.c" "net/mac80211/tx.c" "net/wireless/chan.c"; do
+            if grep -i "FAILED" /tmp/inj.log | grep -qi "$f"; then
+              echo "::error::injection patch FAILED on $f"; exit 1
+            fi
+          done
+          # verificar que el codigo del parche esta aplicado
+          grep -q "IEEE80211_TX_CTL_INJECTED" net/mac80211/tx.c || { echo "::error::tx.c sin parche"; exit 1; }
+          grep -qE "//\s*if \(!cfg80211_has_monitors_only" net/wireless/chan.c || { echo "::error::chan.c sin parche"; exit 1; }
+
+          if [ "${{ github.event.inputs.nethunter_patches }}" = "injection+rtl" ]; then
+            echo "== RTL88XXAU driver patch =="
+            patch -p1 --no-backup-if-mismatch --fuzz=3 < "$NH/add-rtl88xxau-5.6.4.2-drivers.patch" > /tmp/rtl.log 2>&1 || true
+            tail -5 /tmp/rtl.log
+            grep -ci FAILED /tmp/rtl.log | xargs -I{} echo "rtl FAILED hunks: {}"
+            [ -d drivers/net/wireless/realtek/rtl8812au ] || { echo "::error::rtl8812au dir missing after patch"; exit 1; }
+            # el propio patch anade el hook al Kconfig/Makefile de realtek
+            # (obj-$(CONFIG_88XXAU) += rtl8812au/); falta activar el simbolo
+            grep -q "88XXAU" drivers/net/wireless/realtek/Kconfig || { echo "::error::Kconfig hook ausente"; exit 1; }
+            # anadir CONFIG_88XXAU=m a los defconfigs redbull que use el build
+            for dc in $(find arch/arm64/configs -name "*redbull*defconfig*" 2>/dev/null); do
+              grep -q "CONFIG_88XXAU" "$dc" || echo "CONFIG_88XXAU=m" >> "$dc"
+              echo "88XXAU=m en $dc"
+            done
+          fi
+
+          echo "== sanity: symbols requeridos por el parche de inyeccion =="
+          grep -c "IEEE80211_TX_CTL_INJECTED" include/net/mac80211.h
+          grep -c "MONITOR_FLAG_COOK_FRAMES" include/uapi/linux/nl80211.h
+          # nota: qcacld A14 ya trae FEATURE_MONITOR_MODE_SUPPORT=y en
+          # configs/default_defconfig (verificado 11-12); el gate real es el
+          # firmware (icnss probe con con_mode=3) -> ver README del fork
+
+      - name: Patch KernelSU-Next
+        if: ${{ github.event.inputs.ksu != 'none' }}
+        run: |
+          set -e
+          cd "$CONFIG/private/msm-google"
+          REF="${{ github.event.inputs.ksu_ref }}"
+          echo "==> setup.sh KernelSU-Next ref=$REF (mode=${{ github.event.inputs.ksu }})"
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/${REF}/kernel/setup.sh" | bash -s "$REF"
+          [ -e drivers/kernelsu ] || { echo "::error::setup.sh no crea drivers/kernelsu"; exit 1; }
+
+          case "${{ github.event.inputs.ksu }}" in
+            v3)
+              CFG='-e KPROBES -e KRETPROBES -e EXT4_FS -e KSU' ;;
+            legacy)
+              CFG='-e EXT4_FS -e KSU -e KSU_SYSCALL_TABLE_HOOK -d KSU_KPROBES_HOOK -d KSU_MANUAL_HOOK -e DEBUG_KERNEL -e KALLSYMS -e KALLSYMS_ALL -d STRICT_KERNEL_RWX -d RODATA_FULL_DEFAULT_ENABLED' ;;
+            legacy-kprobes)
+              CFG='-e KPROBES -e KRETPROBES -e EXT4_FS -e KSU -e KSU_KPROBES_HOOK -d KSU_MANUAL_HOOK' ;;
+            v1)
+              curl -LSs "https://raw.githubusercontent.com/nghminh163/Pixel-Redbull-Kernel-Pipeline/main-legacy/kernel_patches/ksun_hooks_4.19.patch" -o ksun_hooks_4.19.patch
+              patch -p1 --fuzz=3 < ./ksun_hooks_4.19.patch
+              CFG='-e KSU -e KSU_MANUAL_HOOK -e TMPFS_XATTR' ;;
+          esac
+
+          cat >> build.config.redbull.vintf <<EOF
+
+          function ksu_config_enable() {
+            \${KERNEL_DIR}/scripts/config --file \${OUT_DIR}/.config $CFG
+            (cd \${OUT_DIR} && make O=\${OUT_DIR} CLANG_TRIPLE=\${CLANG_TRIPLE} CROSS_COMPILE=\${CROSS_COMPILE} "\${TOOL_ARGS[@]}" \${MAKE_ARGS} olddefconfig)
+          }
+          POST_DEFCONFIG_CMDS="\${POST_DEFCONFIG_CMDS} && ksu_config_enable"
+          EOF
+
+      - name: Build kernel
+        run: |
+          set -e
+          cd "$CONFIG"
+          SKIP=""
+          if [ "${{ github.event.inputs.ksu }}" != "none" ]; then SKIP="SKIP_MRPROPER=1"; fi
+          export SOURCE_DATE_EPOCH=$(date +%s)
+          echo "== SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH -> $(date -d @$SOURCE_DATE_EPOCH) =="
+          echo "env $SKIP BUILD_AOSP_KERNEL=1 ./build_redbull-gki.sh"
+          env $SKIP BUILD_AOSP_KERNEL=1 ./build_redbull-gki.sh
+          echo "== dist =="
+          ls -l ./out/android-msm-pixel-4.19/dist/ || find out -maxdepth 3 -name '*.img'
+
+      - name: Package fastboot.zip
+        run: |
+          set -e
+          cd "$CONFIG"
+          mkdir -p fastboot_files
+          cp -f ./out/android-msm-pixel-4.19/dist/boot.img fastboot_files/
+          cp -f ./out/android-msm-pixel-4.19/dist/vendor_boot.img fastboot_files/
+          cp -f ./out/android-msm-pixel-4.19/dist/dtbo.img fastboot_files/
+          cd fastboot_files/
+          zip -r fastboot.zip .
+          ls -l
+
+      - name: Upload result
+        uses: actions/upload-artifact@v4
+        with:
+          name: fastboot-nh-${{ github.event.inputs.device }}-${{ github.event.inputs.nethunter_patches }}-ksu-${{ github.event.inputs.ksu }}
+          path: ${{ env.CONFIG }}/fastboot_files/fastboot.zip
+          if-no-files-found: error
