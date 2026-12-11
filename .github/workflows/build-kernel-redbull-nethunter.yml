@@ -174,16 +174,18 @@ jobs:
             # (source .../rtl8812au/Kconfig + obj-$(CONFIG_88XXAU) += rtl8812au/)
             grep -q "rtl8812au/Kconfig" drivers/net/wireless/realtek/Kconfig || { echo "::error::Kconfig hook ausente"; exit 1; }
             grep -q "88XXAU" drivers/net/wireless/realtek/Makefile || { echo "::error::Makefile hook ausente"; exit 1; }
-            # anadir CONFIG_88XXAU=m (y su dependencia de vendor) a los defconfigs redbull
-            for dc in $(find arch/arm64/configs -name "*redbull*defconfig*" 2>/dev/null); do
-              grep -q "CONFIG_88XXAU" "$dc" || {
-                echo "CONFIG_WLAN=y" >> "$dc"
-                echo "CONFIG_WLAN_VENDOR_REALTEK=y" >> "$dc"
-                echo "CONFIG_USB=y" >> "$dc"
-                echo "CONFIG_88XXAU=m" >> "$dc"
-              }
-              echo "88XXAU=m en $dc"
-            done
+            # NO tocar los defconfig (rompe check_defconfig/savedefconfig del build).
+            # Inyectar el simbolo via POST_DEFCONFIG_CMDS, mismo patron que el paso
+            # KSU del upstream: scripts/config sobre OUT/.config + olddefconfig.
+            cat >> build.config.redbull.vintf <<'EOF'
+
+function nh_config_enable() {
+  ${KERNEL_DIR}/scripts/config --file ${OUT_DIR}/.config -e WLAN -e WLAN_VENDOR_REALTEK -e USB -m 88XXAU
+  (cd ${OUT_DIR} && make O=${OUT_DIR} CLANG_TRIPLE=${CLANG_TRIPLE} CROSS_COMPILE=${CROSS_COMPILE} "${TOOL_ARGS[@]}" ${MAKE_ARGS} olddefconfig)
+  grep -E "^CONFIG_88XXAU" ${OUT_DIR}/.config || echo "WARN: 88XXAU no quedo activo"
+}
+POST_DEFCONFIG_CMDS="${POST_DEFCONFIG_CMDS} && nh_config_enable"
+EOF
           fi
 
           echo "== sanity: symbols requeridos por el parche de inyeccion =="
