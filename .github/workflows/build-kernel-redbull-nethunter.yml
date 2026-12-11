@@ -174,6 +174,9 @@ jobs:
             # (source .../rtl8812au/Kconfig + obj-$(CONFIG_88XXAU) += rtl8812au/)
             grep -q "rtl8812au/Kconfig" drivers/net/wireless/realtek/Kconfig || { echo "::error::Kconfig hook ausente"; exit 1; }
             grep -q "88XXAU" drivers/net/wireless/realtek/Makefile || { echo "::error::Makefile hook ausente"; exit 1; }
+            # driver 2018 vs clang A14: header-guard typo historico (_RTL88814A_ vs
+            # _RTL8814A_) y otros warnings nuevos; no tratarlos como error
+            echo 'ccflags-y += -Wno-header-guard -Wno-error' >> drivers/net/wireless/realtek/rtl8812au/Makefile
             # NO tocar los defconfig (rompe check_defconfig/savedefconfig del build).
             # Inyectar el simbolo via POST_DEFCONFIG_CMDS, mismo patron que el paso
             # KSU del upstream: scripts/config sobre OUT/.config + olddefconfig.
