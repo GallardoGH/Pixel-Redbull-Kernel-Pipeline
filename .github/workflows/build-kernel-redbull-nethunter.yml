@@ -159,6 +159,9 @@ jobs:
           done
           # verificar que el codigo del parche esta aplicado
           grep -q "IEEE80211_TX_CTL_INJECTED" net/mac80211/tx.c || { echo "::error::tx.c sin parche"; exit 1; }
+          # el hunk del guard qos_hdr aplico con fuzz 3 / offset 340: verificar
+          # que cayo en ieee80211_xmit (justo antes de ieee80211_tx), no en otro sitio
+          grep -B4 "ieee80211_set_qos_hdr(sdata, skb)" net/mac80211/tx.c | grep -q "NL80211_IFTYPE_MONITOR" || { echo "::error::guard qos_hdr no aplicado en ieee80211_xmit"; exit 1; }
           grep -qE "//\s*if \(!cfg80211_has_monitors_only" net/wireless/chan.c || { echo "::error::chan.c sin parche"; exit 1; }
 
           if [ "${{ github.event.inputs.nethunter_patches }}" = "injection+rtl" ]; then
