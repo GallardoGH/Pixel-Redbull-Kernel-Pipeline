@@ -139,6 +139,15 @@ jobs:
           sed -i 's/check_defconfig//' ./build.config.common || true
           sed -i 's/check_defconfig//' ./build.config.redbull || true
           sed -i 's/check_defconfig && //' ./build.config.redbull.no-cfi || true
+          # NH (injection+rtl) anade simbolos a Module.symvers -> el compare
+          # estricto GKI muere con "Differences between ksymtab and symbol list"
+          # (run 48807710318). Neutralizar SOLO ese gate (build.sh: if
+          # KMI_SYMBOL_LIST_STRICT_MODE=1 -> compare_to_symbol_list); no tocar
+          # TRIM_NONLISTED_KMI ni el resto de la ABI.
+          sed -i 's/^KMI_SYMBOL_LIST_STRICT_MODE=1[^[:space:]]*/#KMI_SYMBOL_LIST_STRICT_MODE=1 # NH: simbolos extra vs lista GKI/' ./build.config.redbull.vintf || true
+          if grep -q '^KMI_SYMBOL_LIST_STRICT_MODE=1' ./build.config.redbull.vintf; then
+            echo "::error::KMI_SYMBOL_LIST_STRICT_MODE no se desactivo"; exit 1
+          fi
 
       - name: Apply NetHunter patches
         run: |
