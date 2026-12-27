@@ -192,14 +192,15 @@ jobs:
           cat >> build.config.redbull.vintf <<'EOF'
 
           function nh_config_enable() {
-            ${KERNEL_DIR}/scripts/config --file ${OUT_DIR}/.config -e WLAN -e WLAN_VENDOR_REALTEK -e USB -m 88XXAU -e CFI_PERMISSIVE
+            ${KERNEL_DIR}/scripts/config --file ${OUT_DIR}/.config -e WLAN -e WLAN_VENDOR_REALTEK -e USB -m 88XXAU -d CFI_CLANG -d CFI_PERMISSIVE
             (cd ${OUT_DIR} && make O=${OUT_DIR} CLANG_TRIPLE=${CLANG_TRIPLE} CROSS_COMPILE=${CROSS_COMPILE} "${TOOL_ARGS[@]}" ${MAKE_ARGS} olddefconfig)
             grep -E "^CONFIG_88XXAU" ${OUT_DIR}/.config || echo "WARN: 88XXAU no quedo activo"
-            # CFI_PERMISSIVE: el driver rtl8812au (2020) viola CFI en xmit (panic
-            # "__cfi_check_fail [88XXau]" en addrconf_dad_work, run 51959116859);
-            # permissive convierte ese panic en warning (arch/Kconfig: "useful for
-            # finding CFI violations in drivers during development").
-            grep -q "^CONFIG_CFI_PERMISSIVE=y" ${OUT_DIR}/.config || echo "WARN: CFI_PERMISSIVE no quedo activo"
+            # CFI_CLANG desactivado: CFI_PERMISSIVE=y (runs 52015588162/52020661996,
+            # kernels sha256 IDENTICOS 97BE02CB...) produjo un kernel que NO ARRANCA
+            # (ni adbd, ni pstore); el build1 estricto (51959116859) arrancaba pero el
+            # modulo 88XXau hacia panic en xmit (__cfi_check_fail [88XXau], ver pstore).
+            # Sin CFI no existe el check que falla en el modulo.
+            if grep -q "^CONFIG_CFI_CLANG=y" ${OUT_DIR}/.config; then echo "::error::CFI_CLANG sigue activo"; exit 1; fi
           }
           POST_DEFCONFIG_CMDS="${POST_DEFCONFIG_CMDS} && nh_config_enable"
           EOF
