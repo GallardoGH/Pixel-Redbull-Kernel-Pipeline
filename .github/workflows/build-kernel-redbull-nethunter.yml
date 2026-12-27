@@ -217,17 +217,16 @@ jobs:
           D=drivers/net/wireless/realtek/rtl8812au
           # ndo_start_xmit exige netdev_tx_t; el driver legacy declara int -> hash CFI
           # distinto -> panic __cfi_check_fail [88XXau] al primer paquete (run 51959116859).
-          # Igual para ndo_get_stats (rtnl_link_stats64* vs net_device_stats*).
+          # ndo_get_stats NO se convierte: en 4.19 sigue siendo net_device_stats*
+          # (convertirlo a rtnl_link_stats64* rompe os_intfs.c, run 52100938556).
           grep -rl 'int rtw_xmit_entry(' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/int rtw_xmit_entry(/netdev_tx_t rtw_xmit_entry(/g'
           grep -rl 'static int rtw_cfg80211_monitor_if_xmit_entry(' $D | xargs -r sed -i 's/static int rtw_cfg80211_monitor_if_xmit_entry(/static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(/'
           grep -rl 'static int mgnt_xmit_entry(' $D | xargs -r sed -i 's/static int mgnt_xmit_entry(/static netdev_tx_t mgnt_xmit_entry(/'
-          grep -rl 'struct net_device_stats \*rtw_net_get_stats(' $D --include='*.c' | xargs -r sed -i 's/struct net_device_stats \*rtw_net_get_stats(/struct rtnl_link_stats64 *rtw_net_get_stats(/g'
           # fail-closed: ni firmas viejas, ni conversiones a medias
           if grep -rn 'int rtw_xmit_entry(' $D --include='*.c' --include='*.h'; then echo "::error::rtw_xmit_entry sigue con int"; exit 1; fi
           grep -rq 'netdev_tx_t rtw_xmit_entry(' $D || { echo "::error::rtw_xmit_entry no convertido"; exit 1; }
           grep -rq 'netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(' $D || { echo "::error::monitor xmit no convertido"; exit 1; }
           grep -rq 'netdev_tx_t mgnt_xmit_entry(' $D || { echo "::error::mgnt xmit no convertido"; exit 1; }
-          grep -rq 'rtnl_link_stats64 \*rtw_net_get_stats(' $D || { echo "::error::get_stats no convertido"; exit 1; }
           echo "CFI signatures OK"
 
       - name: Patch KernelSU-Next
