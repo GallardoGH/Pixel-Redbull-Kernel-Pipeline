@@ -241,11 +241,11 @@ jobs:
           pat2 = re.compile(r"(rtw_action_frame_parse\(buf, len, &category, &action\) == _FALSE\) \{[^}]*?)goto fail;", re.S)
           n1 = n2 = 0
           for path in glob.glob('drivers/net/wireless/realtek/rtl8812au/**/*.c', recursive=True):
-              src = open(path).read()
+              src = open(path, encoding='utf-8', errors='surrogateescape').read()
               src, c1 = pat1.subn('} else if ((frame_ctl & RTW_IEEE80211_FCTL_FTYPE) == RTW_IEEE80211_FTYPE_MGMT) {', src, count=1)
               src, c2 = pat2.subn(r'\1goto dump;', src, count=1)
               if c1 or c2:
-                  open(path, 'w').write(src)
+                  open(path, 'w', encoding='utf-8', errors='surrogateescape').write(src)
               n1 += c1; n2 += c2
           print(f"monitor TX patch: cond={n1} parsefail={n2}")
           if n1 != 1 or n2 != 1:
