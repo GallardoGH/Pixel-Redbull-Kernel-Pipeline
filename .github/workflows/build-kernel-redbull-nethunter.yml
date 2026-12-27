@@ -228,9 +228,9 @@ jobs:
           grep -rl 'void rtl8812au_xmit_tasklet(void \*priv)' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/void rtl8812au_xmit_tasklet(void \*priv)/void rtl8812au_xmit_tasklet(unsigned long priv)/g'
           grep -rl 'void rtl8814au_xmit_tasklet(void \*priv)' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/void rtl8814au_xmit_tasklet(void \*priv)/void rtl8814au_xmit_tasklet(unsigned long priv)/g'
           grep -rl 'mpath_tx_tasklet_hdl(void \*priv)' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/mpath_tx_tasklet_hdl(void \*priv)/mpath_tx_tasklet_hdl(unsigned long priv)/g'
-          # URB completions: 4.19 usa usb_complete_t = void f(struct urb*);
-          # el legacy define f(struct urb*, struct pt_regs*) -> mismo trap CFI al RX/TX.
-          grep -rl '(struct urb \*purb, struct pt_regs \*regs)' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/(struct urb \*purb, struct pt_regs \*regs)/(struct urb *purb)/g'
+          # URB completions NO se tocan: usb_ops_linux.h ya trae macros de compat
+          # (#define f(purb, regs) f(purb)) que dejan las firmas en 1 arg al preprocesar;
+          # cambiar las definiciones rompe la macro (run 52127228596).
           # fail-closed: ni firmas viejas, ni conversiones a medias
           if grep -rn 'int rtw_xmit_entry(' $D --include='*.c' --include='*.h'; then echo "::error::rtw_xmit_entry sigue con int"; exit 1; fi
           grep -rq 'netdev_tx_t rtw_xmit_entry(' $D || { echo "::error::rtw_xmit_entry no convertido"; exit 1; }
@@ -239,7 +239,6 @@ jobs:
           grep -rq 'usb_recv_tasklet(unsigned long' $D || { echo "::error::usb_recv_tasklet no convertido"; exit 1; }
           grep -rq 'rtl8812au_xmit_tasklet(unsigned long' $D || { echo "::error::rtl8812au_xmit_tasklet no convertido"; exit 1; }
           if grep -rnE '(usb_recv_tasklet|rtl8812au_xmit_tasklet|rtl8814au_xmit_tasklet|mpath_tx_tasklet_hdl)\(void \*priv\)' $D --include='*.c' --include='*.h'; then echo "::error::tasklet legacy void* sin convertir"; exit 1; fi
-          if grep -rn '_complete(struct urb \*purb, struct pt_regs' $D --include='*.c' --include='*.h'; then echo "::error::URB completion legacy sin convertir"; exit 1; fi
           echo "CFI signatures OK"
 
       - name: Patch KernelSU-Next
