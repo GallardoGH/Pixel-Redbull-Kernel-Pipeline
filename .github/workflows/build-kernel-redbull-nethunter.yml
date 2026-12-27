@@ -231,6 +231,26 @@ jobs:
           # URB completions NO se tocan: usb_ops_linux.h ya trae macros de compat
           # (#define f(purb, regs) f(purb)) que dejan las firmas en 1 arg al preprocesar;
           # cambiar las definiciones rompe la macro (run 52127228596).
+          # monitor TX: el driver solo emitia DATA y ACTION; el resto de MGMT
+          # (probe, deauth...) caia en un else que libera el skb en silencio
+          # (aireplay --test 0% con tx_packets=0). Aceptar todo MGMT y, si el
+          # parseo de action falla, saltar directo a dump: (tx mgmt normal).
+          python3 - <<'PYEOF'
+          import re, glob, sys
+          pat1 = re.compile(r"\} else if \(\(frame_ctl & \(RTW_IEEE80211_FCTL_FTYPE \| RTW_IEEE80211_FCTL_STYPE\)\)\s*== \(RTW_IEEE80211_FTYPE_MGMT \| RTW_IEEE80211_STYPE_ACTION\)\s*\) \{")
+          pat2 = re.compile(r"(rtw_action_frame_parse\(buf, len, &category, &action\) == _FALSE\) \{[^}]*?)goto fail;", re.S)
+          n1 = n2 = 0
+          for path in glob.glob('drivers/net/wireless/realtek/rtl8812au/**/*.c', recursive=True):
+              src = open(path).read()
+              src, c1 = pat1.subn('} else if ((frame_ctl & RTW_IEEE80211_FCTL_FTYPE) == RTW_IEEE80211_FTYPE_MGMT) {', src, count=1)
+              src, c2 = pat2.subn(r'\1goto dump;', src, count=1)
+              if c1 or c2:
+                  open(path, 'w').write(src)
+              n1 += c1; n2 += c2
+          print(f"monitor TX patch: cond={n1} parsefail={n2}")
+          if n1 != 1 or n2 != 1:
+              sys.exit("::error::patch monitor TX no aplicado en esperado (1/1)")
+          PYEOF
           # fail-closed: ni firmas viejas, ni conversiones a medias
           if grep -rn 'int rtw_xmit_entry(' $D --include='*.c' --include='*.h'; then echo "::error::rtw_xmit_entry sigue con int"; exit 1; fi
           grep -rq 'netdev_tx_t rtw_xmit_entry(' $D || { echo "::error::rtw_xmit_entry no convertido"; exit 1; }
