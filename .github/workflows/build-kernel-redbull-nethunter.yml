@@ -192,15 +192,9 @@ jobs:
           cat >> build.config.redbull.vintf <<'EOF'
 
           function nh_config_enable() {
-            ${KERNEL_DIR}/scripts/config --file ${OUT_DIR}/.config -e WLAN -e WLAN_VENDOR_REALTEK -e USB -m 88XXAU -d CFI_CLANG -d CFI_PERMISSIVE
+            ${KERNEL_DIR}/scripts/config --file ${OUT_DIR}/.config -e WLAN -e WLAN_VENDOR_REALTEK -e USB -m 88XXAU
             (cd ${OUT_DIR} && make O=${OUT_DIR} CLANG_TRIPLE=${CLANG_TRIPLE} CROSS_COMPILE=${CROSS_COMPILE} "${TOOL_ARGS[@]}" ${MAKE_ARGS} olddefconfig)
             grep -E "^CONFIG_88XXAU" ${OUT_DIR}/.config || echo "WARN: 88XXAU no quedo activo"
-            # CFI_CLANG desactivado: CFI_PERMISSIVE=y (runs 52015588162/52020661996,
-            # kernels sha256 IDENTICOS 97BE02CB...) produjo un kernel que NO ARRANCA
-            # (ni adbd, ni pstore); el build1 estricto (51959116859) arrancaba pero el
-            # modulo 88XXau hacia panic en xmit (__cfi_check_fail [88XXau], ver pstore).
-            # Sin CFI no existe el check que falla en el modulo.
-            if grep -q "^CONFIG_CFI_CLANG=y" ${OUT_DIR}/.config; then echo "::error::CFI_CLANG sigue activo"; exit 1; fi
           }
           POST_DEFCONFIG_CMDS="${POST_DEFCONFIG_CMDS} && nh_config_enable"
           EOF
@@ -214,6 +208,27 @@ jobs:
           # nota: qcacld A14 ya trae FEATURE_MONITOR_MODE_SUPPORT=y en
           # configs/default_defconfig (verificado 11-12); el gate real es el
           # firmware (icnss probe con con_mode=3) -> ver README del fork
+
+      - name: Fix CFI signatures (rtl8812au legacy int returns)
+        if: ${{ github.event.inputs.nethunter_patches == 'injection+rtl' }}
+        run: |
+          set -e
+          cd "$CONFIG/private/msm-google"
+          D=drivers/net/wireless/realtek/rtl8812au
+          # ndo_start_xmit exige netdev_tx_t; el driver legacy declara int -> hash CFI
+          # distinto -> panic __cfi_check_fail [88XXau] al primer paquete (run 51959116859).
+          # Igual para ndo_get_stats (rtnl_link_stats64* vs net_device_stats*).
+          grep -rl 'int rtw_xmit_entry(' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/int rtw_xmit_entry(/netdev_tx_t rtw_xmit_entry(/g'
+          grep -rl 'static int rtw_cfg80211_monitor_if_xmit_entry(' $D | xargs -r sed -i 's/static int rtw_cfg80211_monitor_if_xmit_entry(/static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(/'
+          grep -rl 'static int mgnt_xmit_entry(' $D | xargs -r sed -i 's/static int mgnt_xmit_entry(/static netdev_tx_t mgnt_xmit_entry(/'
+          grep -rl 'struct net_device_stats \*rtw_net_get_stats(' $D --include='*.c' | xargs -r sed -i 's/struct net_device_stats \*rtw_net_get_stats(/struct rtnl_link_stats64 *rtw_net_get_stats(/g'
+          # fail-closed: ni firmas viejas, ni conversiones a medias
+          if grep -rn 'int rtw_xmit_entry(' $D --include='*.c' --include='*.h'; then echo "::error::rtw_xmit_entry sigue con int"; exit 1; fi
+          grep -rq 'netdev_tx_t rtw_xmit_entry(' $D || { echo "::error::rtw_xmit_entry no convertido"; exit 1; }
+          grep -rq 'netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(' $D || { echo "::error::monitor xmit no convertido"; exit 1; }
+          grep -rq 'netdev_tx_t mgnt_xmit_entry(' $D || { echo "::error::mgnt xmit no convertido"; exit 1; }
+          grep -rq 'rtnl_link_stats64 \*rtw_net_get_stats(' $D || { echo "::error::get_stats no convertido"; exit 1; }
+          echo "CFI signatures OK"
 
       - name: Patch KernelSU-Next
         if: ${{ github.event.inputs.ksu != 'none' }}
