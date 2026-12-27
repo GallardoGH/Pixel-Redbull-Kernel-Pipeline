@@ -222,11 +222,24 @@ jobs:
           grep -rl 'int rtw_xmit_entry(' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/int rtw_xmit_entry(/netdev_tx_t rtw_xmit_entry(/g'
           grep -rl 'static int rtw_cfg80211_monitor_if_xmit_entry(' $D | xargs -r sed -i 's/static int rtw_cfg80211_monitor_if_xmit_entry(/static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(/'
           grep -rl 'static int mgnt_xmit_entry(' $D | xargs -r sed -i 's/static int mgnt_xmit_entry(/static netdev_tx_t mgnt_xmit_entry(/'
+          # tasklets: 4.19 exige void f(unsigned long); el legacy define void f(void*)
+          # -> trap CFI en tasklet_action_common al recibir/emitir (run 52107441268).
+          grep -rl 'void usb_recv_tasklet(void \*priv)' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/void usb_recv_tasklet(void \*priv)/void usb_recv_tasklet(unsigned long priv)/g'
+          grep -rl 'void rtl8812au_xmit_tasklet(void \*priv)' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/void rtl8812au_xmit_tasklet(void \*priv)/void rtl8812au_xmit_tasklet(unsigned long priv)/g'
+          grep -rl 'void rtl8814au_xmit_tasklet(void \*priv)' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/void rtl8814au_xmit_tasklet(void \*priv)/void rtl8814au_xmit_tasklet(unsigned long priv)/g'
+          grep -rl 'mpath_tx_tasklet_hdl(void \*priv)' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/mpath_tx_tasklet_hdl(void \*priv)/mpath_tx_tasklet_hdl(unsigned long priv)/g'
+          # URB completions: 4.19 usa usb_complete_t = void f(struct urb*);
+          # el legacy define f(struct urb*, struct pt_regs*) -> mismo trap CFI al RX/TX.
+          grep -rl '(struct urb \*purb, struct pt_regs \*regs)' $D --include='*.c' --include='*.h' | xargs -r sed -i 's/(struct urb \*purb, struct pt_regs \*regs)/(struct urb *purb)/g'
           # fail-closed: ni firmas viejas, ni conversiones a medias
           if grep -rn 'int rtw_xmit_entry(' $D --include='*.c' --include='*.h'; then echo "::error::rtw_xmit_entry sigue con int"; exit 1; fi
           grep -rq 'netdev_tx_t rtw_xmit_entry(' $D || { echo "::error::rtw_xmit_entry no convertido"; exit 1; }
           grep -rq 'netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(' $D || { echo "::error::monitor xmit no convertido"; exit 1; }
           grep -rq 'netdev_tx_t mgnt_xmit_entry(' $D || { echo "::error::mgnt xmit no convertido"; exit 1; }
+          grep -rq 'usb_recv_tasklet(unsigned long' $D || { echo "::error::usb_recv_tasklet no convertido"; exit 1; }
+          grep -rq 'rtl8812au_xmit_tasklet(unsigned long' $D || { echo "::error::rtl8812au_xmit_tasklet no convertido"; exit 1; }
+          if grep -rnE '(usb_recv_tasklet|rtl8812au_xmit_tasklet|rtl8814au_xmit_tasklet|mpath_tx_tasklet_hdl)\(void \*priv\)' $D --include='*.c' --include='*.h'; then echo "::error::tasklet legacy void* sin convertir"; exit 1; fi
+          if grep -rn '_complete(struct urb \*purb, struct pt_regs' $D --include='*.c' --include='*.h'; then echo "::error::URB completion legacy sin convertir"; exit 1; fi
           echo "CFI signatures OK"
 
       - name: Patch KernelSU-Next
